@@ -15,6 +15,25 @@ import matplotlib
 matplotlib.use('Agg')  # Non-interactive backend
 import matplotlib.pyplot as plt
 import seaborn as sns
+from matplotlib import font_manager
+
+# Gaya grafik mengikuti UI web (font dan warna yang sama)
+for font in ('MonaSans-Medium.ttf', 'MonaSans-Bold.ttf'):
+    font_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', font)
+    if os.path.exists(font_path):  # tanpa font ini grafik memakai DejaVu Sans
+        font_manager.fontManager.addfont(font_path)
+plt.rcParams.update({
+    'font.family': ['Mona Sans', 'DejaVu Sans'], 'font.weight': 'medium', 'font.size': 13,
+    # Latar transparan, karena grafik tampil langsung di halaman gelap
+    'figure.facecolor': 'none', 'axes.facecolor': 'none', 'savefig.facecolor': 'none', 'savefig.transparent': True,
+    'text.color': '#F4F1EA', 'axes.labelcolor': '#A09DA8', 'xtick.color': '#CFCCD6', 'ytick.color': '#A09DA8',
+    'axes.titlesize': 16, 'axes.titleweight': 'bold', 'axes.titlelocation': 'left', 'axes.titlepad': 18,
+    'axes.edgecolor': '#4A4754', 'axes.spines.top': False, 'axes.spines.right': False, 'axes.spines.left': False,
+    'axes.grid': True, 'axes.grid.axis': 'y', 'axes.axisbelow': True, 'grid.color': '#2B2932',
+    'legend.frameon': False, 'patch.edgecolor': 'none',
+    'xtick.major.size': 0, 'ytick.major.size': 0, 'xtick.major.pad': 9,
+    'axes.prop_cycle': matplotlib.cycler(color=['#D28E05', '#338CED', '#EB6263', '#9887EF', '#00A888', '#E76624']),
+})
 
 
 def usage_and_exit():
@@ -108,7 +127,7 @@ def run_code(df: pd.DataFrame, code: str) -> str:
         
         # Simpan plot ke buffer memory
         buffer = io.BytesIO()
-        plt.savefig(buffer, format='png', dpi=100, bbox_inches='tight')
+        plt.savefig(buffer, format='png', dpi=200, bbox_inches='tight')
         buffer.seek(0)
         
         # Encode ke Base64 string
