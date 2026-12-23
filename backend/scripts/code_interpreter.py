@@ -10,14 +10,20 @@ import os
 import json
 import base64
 import re
+from contextlib import nullcontext
 import pandas as pd
 import matplotlib
 matplotlib.use('Agg')  # Non-interactive backend
 import matplotlib.pyplot as plt
 import seaborn as sns
 from matplotlib import font_manager
+from matplotlib.collections import LineCollection, QuadMesh
+from matplotlib.colors import to_rgb
+from matplotlib.legend import Legend
+from matplotlib.text import Text
 
 # Gaya grafik mengikuti UI web (font dan warna yang sama)
+LIGHT = '#F4F1EA'
 for font in ('MonaSans-Medium.ttf', 'MonaSans-Bold.ttf'):
     font_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', font)
     if os.path.exists(font_path):  # tanpa font ini grafik memakai DejaVu Sans
@@ -26,14 +32,51 @@ plt.rcParams.update({
     'font.family': ['Mona Sans', 'DejaVu Sans'], 'font.weight': 'medium', 'font.size': 13,
     # Latar transparan, karena grafik tampil langsung di halaman gelap
     'figure.facecolor': 'none', 'axes.facecolor': 'none', 'savefig.facecolor': 'none', 'savefig.transparent': True,
-    'text.color': '#F4F1EA', 'axes.labelcolor': '#A09DA8', 'xtick.color': '#CFCCD6', 'ytick.color': '#A09DA8',
+    'text.color': LIGHT, 'axes.labelcolor': '#A09DA8', 'xtick.color': '#CFCCD6', 'ytick.color': '#A09DA8',
     'axes.titlesize': 16, 'axes.titleweight': 'bold', 'axes.titlelocation': 'left', 'axes.titlepad': 18,
     'axes.edgecolor': '#4A4754', 'axes.spines.top': False, 'axes.spines.right': False, 'axes.spines.left': False,
     'axes.grid': True, 'axes.grid.axis': 'y', 'axes.axisbelow': True, 'grid.color': '#2B2932',
     'legend.frameon': False, 'patch.edgecolor': 'none',
     'xtick.major.size': 0, 'ytick.major.size': 0, 'xtick.major.pad': 9,
-    'axes.prop_cycle': matplotlib.cycler(color=['#D28E05', '#338CED', '#EB6263', '#9887EF', '#00A888', '#E76624']),
+    'axes.prop_cycle': matplotlib.cycler(color=['#D28E05', '#338CED', '#EB6263', '#9887EF', '#00A888', '#E76624', '#D973B5', '#7FA82B', '#2FA9C4', '#B5533C']),
 })
+# Tema dari kode AI dibuat untuk latar terang, jadi teksnya tidak terbaca di halaman gelap
+sns.set_theme = sns.set = sns.set_style = sns.set_context = plt.style.use = lambda *args, **kwargs: None
+plt.style.context = lambda *args, **kwargs: nullcontext()
+
+
+def fit_to_page(fig):
+    """Terangkan teks dan garis gelap di atas latar, dan miringkan label sumbu X yang bertabrakan"""
+    fig.canvas.draw()
+    is_dark = lambda color: max(to_rgb(color)) < 0.35
+
+    def on_fill(text):
+        box = text.get_window_extent()
+        center = ((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+        return text.get_bbox_patch() is not None or any(
+            any(patch.get_fill() and patch.contains_point(center) for patch in ax.patches)
+            or ((ax.images or any(isinstance(c, QuadMesh) for c in ax.collections)) and ax.bbox.contains(*center))
+            for ax in fig.axes
+        )
+
+    for text in fig.findobj(Text):
+        if text.get_text() and is_dark(text.get_color()) and not on_fill(text):
+            text.set_color(LIGHT)
+    # Garis data dan legendanya saja. Garis bantu memang gelap.
+    legends = fig.findobj(Legend)
+    for line in [line for group in (*fig.axes, *legends) for line in group.get_lines()]:
+        if is_dark(line.get_color()):
+            line.set_color(LIGHT)
+    for lines in fig.findobj(LineCollection):  # misalnya error bar
+        colors = lines.get_color()
+        if len(colors) and all(is_dark(color) for color in colors):
+            lines.set_color(LIGHT)
+
+    for ax in fig.axes:
+        labels = [label for label in ax.get_xticklabels() if label.get_text() and label.get_visible()]
+        boxes = [label.get_window_extent() for label in labels]
+        if any(a.x1 > b.x0 for a, b in zip(boxes, boxes[1:])) and not any(label.get_rotation() for label in labels):
+            plt.setp(labels, rotation=35, ha='right', rotation_mode='anchor')
 
 
 def usage_and_exit():
@@ -124,6 +167,8 @@ def run_code(df: pd.DataFrame, code: str) -> str:
         if len(plt.get_fignums()) == 0:
             # Tidak ada figure, tidak perlu melakukan apa-apa
             return
+        
+        fit_to_page(plt.gcf())
         
         # Simpan plot ke buffer memory
         buffer = io.BytesIO()
