@@ -1,1004 +1,590 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import Sidebar from '@/components/layout/Sidebar';
-import ChatContainer from '@/components/chat/ChatContainer';
-import ChatBubble from '@/components/chat/ChatBubble';
-import ChatInput from '@/components/chat/ChatInput';
-import TypingIndicator from '@/components/chat/TypingIndicator';
-import UploadCard from '@/components/upload/UploadCard';
-import DocumentList from '@/components/upload/DocumentList';
-import PDFViewerPanel from '@/components/ui/PDFViewerPanel';
-import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'framer-motion';
+import { CircleAlert, Menu, SquarePen, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { Composer } from '@/components/composer';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { Conversation, type Message } from '@/components/conversation';
+import { DocumentPanel, type OpenDocument } from '@/components/document-panel';
+import { EmptyPocket, Pocket, type Point, type PocketState } from '@/components/pocket';
+import { Sidebar } from '@/components/sidebar';
+import { StartHeading, SuggestedQuestions } from '@/components/start-screen';
+import { IconButton } from '@/components/ui';
+import * as api from '@/lib/api';
+import { errorMessage, type Session } from '@/lib/api';
+import { ACCEPT, countFiles, FORMATS, isSupported } from '@/lib/files';
+import { carry, land, lift, type TextPlace } from '@/lib/fly';
+import { glide } from '@/lib/glide';
+import { forgetFile, readFile } from '@/lib/library';
 
-interface Message {
-  id: string;
-  text: string;
-  isUser: boolean;
-  timestamp: Date;
-  attachment?: {
-    fileName: string;
-    fileType: string;
-  };
-  sources?: string[];
-}
+type Notice = { text: string; error?: boolean };
+type Confirmation = { title: string; body: string; run: () => Promise<void> };
 
+/** Keeps the current list when nothing changed, so a reload does not render every answer again. */
+const keepSame = <T,>(next: T) => (current: T | null) => (current && JSON.stringify(current) === JSON.stringify(next) ? current : next);
+
+const fromStored = ({ id, role, content }: api.StoredMessage): Message => ({ id: String(id), role, text: content });
+
+let lastId = 0;
+/** Not crypto.randomUUID, which is missing when the app is opened over plain http from another computer. */
+const newId = () => `new-${++lastId}`;
 
 export default function Home() {
+  const [documents, setDocuments] = useState<string[] | null>(null);
+  const [documentsError, setDocumentsError] = useState('');
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [suggestions, setSuggestions] = useState<string[] | null>(null);
+
+  const [sessionId, setSessionId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; currentFileName?: string } | undefined>(undefined);
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]); // Files selected but not yet uploaded
-  const chatEndRef = useRef<HTMLDivElement>(null);
-  const [documentListRefreshTrigger, setDocumentListRefreshTrigger] = useState(0);
-  const [selectedDocument, setSelectedDocument] = useState<string | null>(null); // PDF file to view in modal
-  const [suggestions, setSuggestions] = useState<string[]>([]); // Question suggestions
-  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
-  const [availableDocuments, setAvailableDocuments] = useState<string[]>([]); // List of available documents for filtering
-  const [selectedDocFilters, setSelectedDocFilters] = useState<string[]>([]); // Selected document filters for chat
-  const [currentSessionId, setCurrentSessionId] = useState<number | null>(null); // Current chat session ID
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
-  const [sessions, setSessions] = useState<Array<{ id: number; title: string; created_at: string }>>([]); // Chat sessions for sidebar
-  const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean; sessionId: number | null; sessionTitle: string }>({
-    isOpen: false,
-    sessionId: null,
-    sessionTitle: '',
-  });
+  const [answering, setAnswering] = useState(false);
+  const [scope, setScope] = useState<string[]>([]);
 
-  const scrollToBottom = () => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  /** Files that are on their way in, and the one that is being read. They are in the pocket before the backend has them. */
+  const [arriving, setArriving] = useState<{ names: string[]; from?: Point }>({ names: [] });
+  const [reading, setReading] = useState<{ name: string; label: string } | null>(null);
+  const [justAdded, setJustAdded] = useState<string[]>([]);
+  const [syncing, setSyncing] = useState(false);
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages, isLoading]);
+  const [openDocument, setOpenDocument] = useState<OpenDocument | null>(null);
+  const [navOpen, setNavOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
 
-  // Fetch question suggestions when no messages and not uploading
-  useEffect(() => {
-    // Clear suggestions when user starts chatting
-    if (messages.length > 0) {
-      setSuggestions([]);
-      return;
+  const reduced = useReducedMotion();
+  const main = useRef<HTMLElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const documentTrigger = useRef<HTMLElement | null>(null);
+  const answerRequest = useRef<AbortController | null>(null);
+  const sessionRequest = useRef<AbortController | null>(null);
+  const refreshes = useRef({ sent: 0, shown: 0 });
+  const suggestionTurn = useRef(0);
+  /** The chat on screen, or the one that is being opened. */
+  const activeSession = useRef<number | null>(null);
+
+  const started = messages.length > 0;
+  const latest = messages.at(-1);
+  const files = [...new Set([...(documents ?? []), ...arriving.names])];
+  const empty = documents !== null && !files.length;
+
+  /** Reloads the files and chats in the sidebar. */
+  const refresh = useCallback(async () => {
+    const turn = ++refreshes.current.sent;
+    const [files, chats] = await Promise.allSettled([api.getDocuments(), api.getSessions()]);
+    // A slow older response would bring back what was deleted in the meantime.
+    if (turn < refreshes.current.shown) return;
+    refreshes.current.shown = turn;
+    if (files.status === 'fulfilled') {
+      setDocuments(keepSame(files.value));
+      // Files can disappear through a delete or a sync. A later file with the same name is not part of the old choice.
+      setScope((current) => (current.every((name) => files.value.includes(name)) ? current : current.filter((name) => files.value.includes(name))));
     }
-
-    // Don't fetch if uploading or already loading
-    if (isUploading || isLoadingSuggestions) {
-      return;
-    }
-
-    // Fetch suggestions
-    const fetchSuggestions = async () => {
-      setIsLoadingSuggestions(true);
-      try {
-        const response = await fetch('http://localhost:5000/api/chat/suggestions');
-        if (response.ok) {
-          const data = await response.json();
-          setSuggestions(data.questions || []);
-        } else {
-          console.error('Failed to fetch suggestions');
-          setSuggestions([]);
-        }
-      } catch (error) {
-        console.error('Error fetching suggestions:', error);
-        setSuggestions([]);
-      } finally {
-        setIsLoadingSuggestions(false);
-      }
-    };
-
-    fetchSuggestions();
-  }, [messages.length, isUploading]);
-
-  // Fetch available documents for filter
-  const fetchDocuments = async () => {
-    try {
-      const response = await fetch('http://localhost:5000/api/documents');
-      if (response.ok) {
-        const data = await response.json();
-        setAvailableDocuments(data.documents || []);
-      }
-    } catch (error) {
-      console.error('Error fetching documents for filter:', error);
-    }
-  };
-
-  useEffect(() => {
-    fetchDocuments();
-    // Refresh when document list changes
-    const interval = setInterval(fetchDocuments, 5000); // Refresh every 5 seconds
-    return () => clearInterval(interval);
-  }, [documentListRefreshTrigger]);
-
-  // Show toast notification
-  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => {
-      setToast(null);
-    }, 4000);
-  };
-
-  // Load chat sessions on mount
-  useEffect(() => {
-    const fetchSessions = async () => {
-      try {
-        const response = await fetch('http://localhost:5000/api/sessions');
-        if (response.ok) {
-          const data = await response.json();
-          setSessions(data.sessions || []);
-        }
-      } catch (error) {
-        console.error('Error fetching sessions:', error);
-      }
-    };
-
-    fetchSessions();
+    setDocumentsError(files.status === 'rejected' ? errorMessage(files.reason) : '');
+    if (chats.status === 'fulfilled') setSessions(keepSame(chats.value));
   }, []);
 
-  // Function to handle session selection
-  const handleSelectSession = async (sessionId: number) => {
-    setCurrentSessionId(sessionId);
-    
-    try {
-      const response = await fetch(`http://localhost:5000/api/sessions/${sessionId}`);
-      if (response.ok) {
-        const data = await response.json();
-        const dbMessages = data.messages || [];
-        
-        // Convert DB messages to UI messages
-        const uiMessages: Message[] = dbMessages.map((msg: any) => ({
-          id: msg.id.toString(),
-          text: msg.content,
-          isUser: msg.role === 'user',
-          timestamp: new Date(msg.created_at),
-        }));
-        
-        setMessages(uiMessages);
-      } else {
-        console.error('Failed to load session messages');
-      }
-    } catch (error) {
-      console.error('Error loading session messages:', error);
-    }
-  };
+  const loadSuggestions = useCallback(async () => {
+    const turn = ++suggestionTurn.current;
+    const questions = await api.getSuggestions().catch(() => []);
+    // They take long to write, so an older answer can arrive after a newer one.
+    if (turn === suggestionTurn.current) setSuggestions(questions);
+  }, []);
 
-  // Function to open delete confirmation dialog
-  const handleDeleteClick = (sessionId: number) => {
-    const session = sessions.find(s => s.id === sessionId);
-    const sessionTitle = session?.title || 'this chat';
-    setDeleteConfirm({
-      isOpen: true,
-      sessionId,
-      sessionTitle,
+  useEffect(() => {
+    refresh();
+    loadSuggestions();
+    const poll = setInterval(refresh, 5000);
+    return () => clearInterval(poll);
+  }, [refresh, loadSuggestions]);
+
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    activeSession.current = sessionId;
+  }, [sessionId]);
+
+  // The backend finishes and stores an answer after the reader has left the chat, so it can still arrive here.
+  const unanswered = !answering && messages.at(-1)?.role === 'user';
+  useEffect(() => {
+    if (!unanswered || sessionId === null) return;
+    const controller = new AbortController();
+    const poll = setInterval(async () => {
+      const stored = await api.getSessionMessages(sessionId, controller.signal).catch(() => []);
+      if (!controller.signal.aborted && stored.at(-1)?.role === 'model') setMessages(stored.map(fromStored));
+    }, 3000);
+    return () => {
+      controller.abort();
+      clearInterval(poll);
+    };
+  }, [unanswered, sessionId]);
+
+  // The chat ends above the question box, which grows with the question.
+  useEffect(() => {
+    const element = dock.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => element.parentElement?.style.setProperty('--dock', `${element.offsetHeight}px`));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // The drawer only exists on small screens.
+  useEffect(() => {
+    const desktop = matchMedia('(min-width: 1024px)');
+    const close = () => setNavOpen(false);
+    desktop.addEventListener('change', close);
+    return () => desktop.removeEventListener('change', close);
+  }, []);
+
+  const closeNav = useCallback(() => {
+    flushSync(() => setNavOpen(false));
+    menuButton.current?.focus();
+  }, []);
+
+  const closeDocument = useCallback(() => {
+    // The page goes back into the answer it was taken from.
+    const strip = main.current?.querySelector(`[data-strip="${openDocument?.citation?.id}"]`);
+    const [page, view] = [strip?.querySelector<HTMLElement>('[data-page]'), strip?.querySelector('[data-view]')];
+    const opened = main.current?.querySelector<HTMLElement>(`[data-document] [data-page="${page?.dataset.page}"]`);
+    if (page && view && opened) lift(opened, opened.closest('[data-document]'));
+    glide(main.current, () => setOpenDocument(null), () => page && view && land(page, view));
+    const trigger = documentTrigger.current;
+    trigger?.focus({ preventScroll: true });
+    // The trigger may sit in the closed drawer.
+    if (document.activeElement !== trigger) menuButton.current?.focus();
+  }, [openDocument]);
+
+  useEffect(() => {
+    if (!openDocument && !navOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open], :popover-open')) return;
+      if (navOpen) closeNav();
+      else closeDocument();
+    };
+    addEventListener('keydown', onKeyDown);
+    return () => removeEventListener('keydown', onKeyDown);
+  }, [openDocument, navOpen, closeNav, closeDocument]);
+
+  const showDocument = useCallback((name: string, trigger: HTMLElement, citation?: OpenDocument['citation']) => {
+    if (citation && citation.id === openDocument?.citation?.id) return closeDocument();
+    documentTrigger.current = trigger;
+    const strip = trigger.closest('[data-strip]');
+    lift(strip?.querySelector<HTMLElement>('[data-page]'), strip?.querySelector('[data-view]'));
+    glide(main.current, () => {
+      setNavOpen(false);
+      setOpenDocument({ name, citation });
     });
-  };
+  }, [openDocument, closeDocument]);
 
-  // Function to handle session deletion (after confirmation)
-  const handleDeleteSession = async () => {
-    if (!deleteConfirm.sessionId) return;
+  /** Closes a document that belongs to the answer being left, and one that covers the chat. */
+  const leaveDocument = () =>
+    setOpenDocument((current) => (current?.citation || !matchMedia('(min-width: 1280px)').matches ? null : current));
 
-    const sessionId = deleteConfirm.sessionId;
-    
+  const download = async (name: string) => {
     try {
-      const response = await fetch(`http://localhost:5000/api/sessions/${sessionId}`, {
-        method: 'DELETE',
-      });
-      
-      if (response.ok) {
-        // Close dialog
-        setDeleteConfirm({ isOpen: false, sessionId: null, sessionTitle: '' });
-        
-        // Refresh sessions list
-        const sessionsResponse = await fetch('http://localhost:5000/api/sessions');
-        if (sessionsResponse.ok) {
-          const data = await sessionsResponse.json();
-          setSessions(data.sessions || []);
-        }
-        
-        // If deleted session is currently active, reset chat
-        if (currentSessionId === sessionId) {
-          setCurrentSessionId(null);
-          setMessages([]);
-        }
-      } else {
-        console.error('Failed to delete session');
-        alert('Failed to delete chat. Please try again.');
-      }
+      // The API is another origin, where the download attribute alone would navigate away.
+      const url = URL.createObjectURL(await api.getFile(name));
+      Object.assign(document.createElement('a'), { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (error) {
-      console.error('Error deleting session:', error);
-      alert('An error occurred while deleting the chat. Please try again.');
+      setNotice({ text: `${name} could not be downloaded. ${errorMessage(error)}`, error: true });
     }
   };
 
-  // Function to handle new chat
-  const handleNewChat = () => {
-    setCurrentSessionId(null);
-    setMessages([]);
+  /* Chat */
+
+  const cancelRequests = () => {
+    answerRequest.current?.abort();
+    sessionRequest.current?.abort();
   };
 
-  // Function to handle regenerate - regenerate the last AI response
-  const handleRegenerate = () => {
-    // Find the last user message (the question that was asked)
-    const lastUserMessage = [...messages].reverse().find(msg => msg.isUser);
-    
-    if (!lastUserMessage) {
-      console.warn('No user message found to regenerate');
+  const ask = async (question: Message, files: string[], previous: Message[]) => {
+    cancelRequests();
+    const { signal } = (answerRequest.current = new AbortController());
+    const answerId = newId();
+    const update = (change: (answer: Message) => Partial<Message>) =>
+      setMessages((all) => all.map((message) => (message.id === answerId ? { ...message, ...change(message) } : message)));
+
+    setMessages([...previous, question, { id: answerId, role: 'model', text: '' }]);
+    setAnswering(true);
+    try {
+      let empty = true;
+      const events = api.streamChat(
+        {
+          question: question.text,
+          history: previous.filter(({ text }) => text).map(({ role, text }) => ({ role, content: text })),
+          ...(files.length > 0 && { selectedFiles: files }),
+          ...(sessionId !== null && { sessionId }),
+        },
+        signal,
+      );
+      for await (const event of events) {
+        if (signal.aborted) return;
+        if (event.type === 'metadata') {
+          update(() => ({ sources: event.sources ?? [], analysis: event.analysis }));
+          if (event.sessionId && sessionId === null) {
+            setSessionId(event.sessionId);
+            refresh();
+          }
+        } else if (event.type === 'chunk') {
+          empty = false;
+          update(({ text }) => ({ text: text + event.chunk }));
+        } else if (event.type === 'chart') {
+          empty = false;
+          update(({ charts = [] }) => ({ charts: [...charts, event.chartData] }));
+        }
+      }
+      if (empty) throw new Error('The server sent no answer.');
+    } catch (error) {
+      if (!signal.aborted) update(() => ({ error: errorMessage(error) }));
+    } finally {
+      if (!signal.aborted) setAnswering(false);
+    }
+  };
+
+  const send = (text: string, from: TextPlace) => {
+    flushSync(() => {
+      ask({ id: newId(), role: 'user', text, scope }, scope, messages);
+    });
+    const heading = [...(main.current?.querySelectorAll<HTMLElement>('[data-question]') ?? [])].at(-1);
+    carry(from, heading, heading?.closest('[data-glide=scroller]'));
+    // The button that was pressed is gone or disabled now.
+    focusComposer();
+  };
+
+  const regenerate = () => {
+    const index = messages.findLastIndex(({ role }) => role === 'user');
+    if (index < 0) return;
+    const askedIn = messages[index].scope ?? scope;
+    const files = askedIn.filter((name) => !documents || documents.includes(name));
+    if (askedIn.length && !files.length) {
+      setNotice({ text: 'The files this question was about have been deleted. Ask it again to search in other files.', error: true });
       return;
     }
-
-    // Remove the last AI message (the one we want to regenerate)
-    setMessages((prev) => {
-      // Find the index of the last non-user message
-      let lastAIIndex = -1;
-      for (let i = prev.length - 1; i >= 0; i--) {
-        if (!prev[i].isUser) {
-          lastAIIndex = i;
-          break;
-        }
-      }
-      
-      // If found, remove it
-      if (lastAIIndex >= 0) {
-        return prev.filter((_, index) => index !== lastAIIndex);
-      }
-      
-      return prev;
-    });
-
-    // Get the selectedFiles from the last user message if available
-    // Note: We'll need to track this, but for now we'll regenerate without file filter
-    // You can enhance this later to remember the file filter
-    
-    // Call handleSendMessage with the last user question
-    handleSendMessage(lastUserMessage.text);
+    glide(main.current, leaveDocument);
+    ask(messages[index], files, messages.slice(0, index));
+    focusComposer();
   };
 
-  const handleSendMessage = async (text: string, selectedFiles?: string[]) => {
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      text,
-      isUser: true,
-      timestamp: new Date(),
-    };
+  const newChat = () => {
+    cancelRequests();
+    setAnswering(false);
+    setSessionId(null);
+    setMessages([]);
+    leaveDocument();
+  };
 
-    setMessages((prev) => [...prev, userMessage]);
-    setIsLoading(true);
+  /** Not on touch screens, where focus would raise the keyboard over the answer. */
+  const focusComposer = () => {
+    if (matchMedia('(pointer: fine)').matches) composer.current?.focus();
+  };
 
-    // Create initial AI message that will be updated incrementally
-    const aiMessageId = (Date.now() + 1).toString();
-    const aiMessage: Message = {
-      id: aiMessageId,
-      text: '',
-      isUser: false,
-      timestamp: new Date(),
-    };
+  const startNewChat = () => {
+    flushSync(newChat);
+    if (navOpen) closeNav();
+    focusComposer();
+  };
 
-    setMessages((prev) => [...prev, aiMessage]);
+  const openSession = async (id: number) => {
+    sessionRequest.current?.abort();
+    activeSession.current = id;
+    if (id !== sessionId) {
+      const { signal } = (sessionRequest.current = new AbortController());
+      try {
+        const stored = await api.getSessionMessages(id, signal);
+        if (signal.aborted) return;
+        // Only now, so an answer that is still being written survives a chat that cannot be opened.
+        cancelRequests();
+        setAnswering(false);
+        setMessages(stored.map(fromStored));
+        setSessionId(id);
+      } catch (error) {
+        if (signal.aborted) return;
+        activeSession.current = sessionId;
+        setNotice({ text: `This chat could not be opened. ${errorMessage(error)}`, error: true });
+        return;
+      }
+    }
+    leaveDocument();
+    if (navOpen) closeNav();
+  };
 
+  const confirmDeleteSession = (session: Session) =>
+    setConfirmation({
+      title: 'Delete this chat?',
+      body: `"${session.title}" and its answers will be removed. You cannot undo this.`,
+      run: async () => {
+        await api.deleteSession(session.id);
+        if (session.id === activeSession.current) newChat();
+        await refresh();
+      },
+    });
+
+  /* Files */
+
+  const confirmDeleteDocument = (name: string) =>
+    setConfirmation({
+      title: `Delete ${name}?`,
+      body: 'Answers will no longer use this file. You cannot undo this.',
+      run: async () => {
+        await api.deleteDocument(name);
+        forgetFile(name);
+        setOpenDocument((current) => (current?.name === name ? null : current));
+        await refresh();
+        loadSuggestions();
+      },
+    });
+
+  const confirm = async () => {
     try {
-      // Convert messages to history format for backend
-      // Include all previous messages (before the current user message)
-      const history = messages.map((msg) => ({
-        role: msg.isUser ? 'user' : 'model',
-        content: msg.text,
-      }));
-
-      // Call chat API with streaming
-      const requestBody: {
-        question: string;
-        history: Array<{ role: string; content: string }>;
-        selectedFiles?: string[];
-        sessionId?: number;
-      } = {
-        question: text,
-        history: history,
-      };
-
-      // Use selectedDocFilters if no selectedFiles provided, or merge them
-      const filesToUse = selectedFiles && selectedFiles.length > 0 
-        ? selectedFiles 
-        : selectedDocFilters.length > 0 
-          ? selectedDocFilters 
-          : undefined;
-
-      // Add selectedFiles only if provided (not empty)
-      if (filesToUse && filesToUse.length > 0) {
-        requestBody.selectedFiles = filesToUse;
-      }
-
-      // Add sessionId if exists
-      if (currentSessionId !== null) {
-        requestBody.sessionId = currentSessionId;
-      }
-
-      const response = await fetch('http://localhost:5000/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestBody),
-      });
-
-      if (!response.ok) {
-        // Try to parse error response
-        try {
-          const errorData = await response.json();
-          throw new Error(errorData.message || 'Failed to get response');
-        } catch {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-      }
-
-      // Check if response is streamable
-      if (!response.body) {
-        throw new Error('Response body is null');
-      }
-
-      // Verify content type is SSE
-      const contentType = response.headers.get('content-type');
-      if (!contentType || !contentType.includes('text/event-stream')) {
-        // Fallback: try to parse as JSON (non-streaming response)
-        const errorData = await response.json();
-        throw new Error(errorData.message || errorData.error || 'Unexpected response format');
-      }
-
-      // Get reader from response stream
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-
-      // Buffer to accumulate partial SSE messages
-      let buffer = '';
-      let sources: string[] = [];
-      let sourceIds: number[] = [];
-
-      // Read stream chunks
-      while (true) {
-        const { done, value } = await reader.read();
-
-        if (done) {
-          break;
-        }
-
-        // Decode chunk
-        const chunk = decoder.decode(value, { stream: true });
-        buffer += chunk;
-
-        // Process complete SSE messages (separated by double newline)
-        const messages = buffer.split('\n\n');
-        buffer = messages.pop() || ''; // Keep incomplete message in buffer
-
-        for (const message of messages) {
-          if (!message.trim()) {
-            continue;
-          }
-
-          // Parse SSE message format:
-          // event: <type>\ndata: <json>\n\n
-          // or just: data: <json>\n\n
-          let eventType: string | null = null;
-          let dataLine: string | null = null;
-
-          const lines = message.split('\n');
-          for (const line of lines) {
-            const trimmedLine = line.trim();
-            if (trimmedLine.startsWith('event: ')) {
-              eventType = trimmedLine.slice(7).trim();
-            } else if (trimmedLine.startsWith('data: ')) {
-              dataLine = trimmedLine.slice(6).trim();
-            }
-          }
-
-          // Parse data if available
-          if (dataLine) {
-            try {
-              const data = JSON.parse(dataLine);
-
-              // Handle metadata event (sources info + sessionId)
-              if (eventType === 'metadata' || data.type === 'metadata') {
-                sources = data.sources || [];
-                sourceIds = data.sourceIds || [];
-                console.log('Received metadata:', { sourcesCount: sources.length, sourceIds });
-                
-                // Handle new session ID if provided
-                if (data.sessionId && currentSessionId === null) {
-                  setCurrentSessionId(data.sessionId);
-                  // Refresh sessions list to show new chat
-                  const sessionsResponse = await fetch('http://localhost:5000/api/sessions');
-                  if (sessionsResponse.ok) {
-                    const sessionsData = await sessionsResponse.json();
-                    setSessions(sessionsData.sessions || []);
-                  }
-                }
-                
-                // Save sources to AI message
-                if (sources.length > 0) {
-                  setMessages((prev) =>
-                    prev.map((msg) =>
-                      msg.id === aiMessageId
-                        ? { ...msg, sources: sources }
-                        : msg
-                    )
-                  );
-                }
-              }
-              // Handle chunk data (text streaming)
-              else if (data.type === 'chunk' && data.chunk) {
-                const chunkText = data.chunk;
-                if (chunkText) {
-                  // Append chunk text to AI message in real-time
-                  setMessages((prev) =>
-                    prev.map((msg) =>
-                      msg.id === aiMessageId
-                        ? { ...msg, text: msg.text + chunkText }
-                        : msg
-                    )
-                  );
-                }
-              }
-              // Handle chart event (data visualization)
-              else if (eventType === 'chart' || data.type === 'chart') {
-                const chartData = data.chartData;
-                if (chartData && typeof chartData === 'string') {
-                  // Append chart marker to message content so ChatBubble can render it
-                  // Format: [CHART_DATA:...base64...]
-                  const chartMarker = `\n[CHART_DATA:${chartData}]`;
-                  setMessages((prev) =>
-                    prev.map((msg) =>
-                      msg.id === aiMessageId
-                        ? { ...msg, text: msg.text + chartMarker }
-                        : msg
-                    )
-                  );
-                  console.log('Received chart data:', { index: data.index || 0, dataLength: chartData.length });
-                }
-              }
-              // Handle done event (streaming completed)
-              else if (eventType === 'done' || data.type === 'done') {
-                console.log('Streaming completed:', {
-                  totalChunks: data.totalChunks,
-                  fullLength: data.fullLength,
-                });
-                break; // Exit the message processing loop
-              }
-              // Handle error event
-              else if (eventType === 'error' || data.type === 'error') {
-                throw new Error(data.message || data.error || 'Streaming error occurred');
-              }
-              // Fallback: if no type but has chunk field, treat as chunk
-              else if (data.chunk && typeof data.chunk === 'string') {
-                setMessages((prev) =>
-                  prev.map((msg) =>
-                    msg.id === aiMessageId
-                      ? { ...msg, text: msg.text + data.chunk }
-                      : msg
-                  )
-                );
-              }
-            } catch (parseError) {
-              // If JSON parsing fails, log but don't break the stream
-              console.error('Error parsing SSE data:', parseError, 'Raw data:', dataLine);
-            }
-          }
-        }
-      }
-
-      // Process any remaining buffer
-      if (buffer.trim()) {
-        const lines = buffer.split('\n');
-        for (const line of lines) {
-          const trimmedLine = line.trim();
-          if (trimmedLine.startsWith('data: ')) {
-            const dataLine = trimmedLine.slice(6).trim();
-            try {
-              const data = JSON.parse(dataLine);
-              if (data.type === 'chunk' && data.chunk) {
-                setMessages((prev) =>
-                  prev.map((msg) =>
-                    msg.id === aiMessageId
-                      ? { ...msg, text: msg.text + data.chunk }
-                      : msg
-                  )
-                );
-              }
-            } catch (parseError) {
-              console.error('Error parsing final buffer:', parseError);
-            }
-            break;
-          }
-        }
-      }
-
-      // Final check: if AI message is still empty, show error
-      setMessages((prev) => {
-        const updated = prev.map((msg) =>
-          msg.id === aiMessageId && !msg.text.trim()
-            ? {
-                ...msg,
-                text: 'No response received from the server.',
-              }
-            : msg
-        );
-        return updated;
-      });
+      await confirmation?.run();
+      sidebar.current?.focus();
     } catch (error) {
-      // Remove empty AI message and add error message
-      setMessages((prev) => {
-        const filtered = prev.filter((msg) => msg.id !== aiMessageId);
-        const errorMessage: Message = {
-          id: (Date.now() + 2).toString(),
-          text: `Error: ${error instanceof Error ? error.message : 'Failed to get response from server'}`,
-          isUser: false,
-          timestamp: new Date(),
-        };
-        return [...filtered, errorMessage];
-      });
+      setNotice({ text: `Nothing was deleted. ${errorMessage(error)}`, error: true });
+    }
+  };
+
+  const sync = async () => {
+    setSyncing(true);
+    try {
+      const { added_count: added = 0, deleted_count: removed = 0 } = await api.syncDocuments();
+      const changes = [added && `${countFiles(added)} added`, removed && `${countFiles(removed)} removed`].filter(Boolean);
+      setNotice({ text: changes.length ? `Files synced: ${changes.join(', ')}.` : 'Files are up to date.' });
+      await refresh();
+      if (changes.length) loadSuggestions();
+    } catch (error) {
+      setNotice({ text: `Files could not be synced. ${errorMessage(error)}`, error: true });
     } finally {
-      setIsLoading(false);
-      scrollToBottom();
+      setSyncing(false);
     }
   };
 
-  // Handle file selection - only add to selectedFiles, don't upload yet
-  const handleFileSelect = (files: File[]) => {
-    if (files.length === 0) return;
-    
-    // Add new files to selectedFiles (avoid duplicates by filename)
-    setSelectedFiles((prev) => {
-      const existingNames = new Set(prev.map(f => f.name));
-      const newFiles = files.filter(f => !existingNames.has(f.name));
-      return [...prev, ...newFiles];
-    });
-  };
-
-  // Remove file from selectedFiles
-  const handleRemoveFile = (index: number) => {
-    setSelectedFiles((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  // Handle file upload from chat input
-  const handleChatFileUpload = async (files: File[]) => {
-    if (files.length === 0) return;
-
-    // Show loading toast
-    showToast(`Mengunggah ${files.length} file...`, 'info');
-
-    const uploadedFileNames: string[] = [];
-    const errors: string[] = [];
-
-    // Upload files one by one
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      
-      // Update toast with progress
-      if (files.length > 1) {
-        showToast(`Mengunggah ${i + 1}/${files.length} file...`, 'info');
-      }
-
+  /** Uploads one file at a time. In a chat, the next questions are limited to the new files. */
+  const addFiles = async (added: File[], from?: Point) => {
+    const stored: string[] = [];
+    const failures: string[] = [];
+    setNotice(null);
+    setJustAdded([]);
+    for (const file of added) {
+      // The sheet shows this version, not one that was read before.
+      forgetFile(file.name);
+      readFile(file.name, file).catch(() => {});
+    }
+    setArriving({ names: added.map(({ name }) => name), from });
+    for (const [index, file] of added.entries()) {
+      setReading({ name: file.name, label: added.length > 1 ? `${file.name}, ${index + 1} of ${added.length}` : file.name });
       try {
-        const formData = new FormData();
-        formData.append('document', file);
-
-        const response = await fetch('http://localhost:5000/api/upload', {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.message || `Failed to upload ${file.name}`);
-        }
-
-        const data = await response.json();
-        uploadedFileNames.push(data.fileName || file.name);
+        stored.push(await api.uploadFile(file));
+        setJustAdded([...stored]);
+        await refresh();
       } catch (error) {
-        const errorMsg = `Error uploading ${file.name}: ${error instanceof Error ? error.message : 'Unknown error'}`;
-        errors.push(errorMsg);
-        console.error(errorMsg, error);
+        failures.push(`${file.name}: ${errorMessage(error)}`);
+        forgetFile(file.name);
+        setArriving(({ names }) => ({ names: names.filter((name) => name !== file.name) }));
       }
     }
-
-    // Refresh document list
-    await fetchDocuments();
-
-    // Auto-select newly uploaded files
-    if (uploadedFileNames.length > 0) {
-      setSelectedDocFilters((prev) => {
-        const newFilters = [...prev];
-        uploadedFileNames.forEach((fileName) => {
-          if (!newFilters.includes(fileName)) {
-            newFilters.push(fileName);
-          }
-        });
-        return newFilters;
-      });
-
-      // Show success toast
-      if (uploadedFileNames.length === 1) {
-        showToast(`File "${uploadedFileNames[0]}" berhasil ditambahkan ke percakapan.`, 'success');
-      } else {
-        showToast(`${uploadedFileNames.length} file berhasil ditambahkan ke percakapan.`, 'success');
-      }
-    }
-
-    // Show error toast if any
-    if (errors.length > 0) {
-      showToast(`Beberapa file gagal diupload: ${errors.join(', ')}`, 'error');
-    }
-
-    // Trigger document list refresh
-    setDocumentListRefreshTrigger((prev) => prev + 1);
+    setReading(null);
+    setArriving({ names: [] });
+    if (started) setScope((current) => [...new Set([...current, ...stored])]);
+    if (stored.length) loadSuggestions();
+    if (failures.length) setNotice({ text: `Not uploaded. ${failures.join(' ')}`, error: true });
+    focusComposer();
   };
 
-  // Start processing - upload all selected files
-  const handleStartProcessing = async () => {
-    if (selectedFiles.length === 0) return;
-
-    // Set uploading state - this ensures UI stays on upload page
-    setIsUploading(true);
-    setUploadProgress({ current: 0, total: selectedFiles.length });
-
-    // Temporary accumulator for messages - DO NOT update state messages during loop
-    const newMessages: Message[] = [];
-    const errors: string[] = [];
-
-    // Process each file one by one
-    for (let i = 0; i < selectedFiles.length; i++) {
-      const file = selectedFiles[i];
-      
-      // Update ONLY progress state during loop - this is safe and needed for progress bar
-      setUploadProgress({
-        current: i,
-        total: selectedFiles.length,
-        currentFileName: file.name,
-      });
-
-      try {
-        // Create form data
-        const formData = new FormData();
-        formData.append('document', file);
-
-        // Call upload API
-        const response = await fetch('http://localhost:5000/api/upload', {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.message || `Failed to upload ${file.name}`);
-        }
-
-        const data = await response.json();
-
-        // Get file type from file extension
-        const fileExtension = file.name.split('.').pop()?.toLowerCase() || 'file';
-        const fileType = fileExtension === 'pdf' ? 'pdf' : 
-                        ['doc', 'docx'].includes(fileExtension) ? 'document' :
-                        ['xls', 'xlsx'].includes(fileExtension) ? 'spreadsheet' :
-                        ['jpg', 'jpeg', 'png', 'gif'].includes(fileExtension) ? 'image' :
-                        'file';
-
-        // CRITICAL: Only push to local array, DO NOT call setMessages here
-        // This prevents React from rendering Chat View during upload process
-        const uploadMessage: Message = {
-          id: (Date.now() + i).toString(),
-          text: 'Uploaded a file',
-          isUser: true,
-          timestamp: new Date(),
-          attachment: {
-            fileName: file.name,
-            fileType: fileType,
-          },
-        };
-
-        newMessages.push(uploadMessage);
-      } catch (error) {
-        const errorMsg = `Error uploading ${file.name}: ${error instanceof Error ? error.message : 'Unknown error'}`;
-        errors.push(errorMsg);
-        console.error(errorMsg, error);
-        // Continue with next file even if one fails
-      }
-    }
-
-    // Update progress to show completion (while isUploading is still true)
-    setUploadProgress({
-      current: selectedFiles.length,
-      total: selectedFiles.length,
-    });
-
-    // AFTER loop completes - prepare all messages in local array
-    const allMessages: Message[] = [...newMessages];
-    
-    // Add confirmation message if any files were uploaded
-    if (newMessages.length > 0) {
-      const confirmationMessage: Message = {
-        id: (Date.now() + selectedFiles.length + 1).toString(),
-        text: selectedFiles.length === 1 
-          ? `File berhasil diupload. Apa yang ingin kamu tanyakan tentang file ini?`
-          : `${newMessages.length} file berhasil diupload. Apa yang ingin kamu tanyakan tentang file-file ini?`,
-        isUser: false,
-        timestamp: new Date(),
-      };
-      allMessages.push(confirmationMessage);
-    }
-
-    // Add error message if any
-    if (errors.length > 0) {
-      const errorMessage: Message = {
-        id: (Date.now() + selectedFiles.length + 2).toString(),
-        text: `Beberapa file gagal diupload:\n${errors.join('\n')}`,
-        isUser: false,
-        timestamp: new Date(),
-      };
-      allMessages.push(errorMessage);
-    }
-
-    // Refresh document list after all uploads complete
-    setDocumentListRefreshTrigger((prev) => prev + 1);
-
-    // Refresh suggestions after upload (new documents available)
-    setSuggestions([]); // Clear to trigger refetch
-
-    // Clear selected files
-    setSelectedFiles([]);
-
-    // CRITICAL: Only update messages state AFTER loop completes
-    // This ensures React doesn't render Chat View during upload process
-    if (allMessages.length > 0) {
-      setMessages((prev) => [...prev, ...allMessages]);
-    }
-
-    // Reset upload state - this will trigger re-render and switch to Chat View
-    // because now isUploading is false AND messages.length > 0
-    setIsUploading(false);
-    setUploadProgress(undefined);
+  /** Keeps the formats the backend can read and says which files were left out. */
+  const receive = (received: File[], from?: Point) => {
+    const accepted = received.filter(({ name }) => isSupported(name));
+    if (accepted.length) addFiles(accepted, from);
+    const rejected = received.filter((file) => !accepted.includes(file)).map(({ name }) => name);
+    if (rejected.length) setNotice({ text: `${rejected.join(', ')} not added. Use ${FORMATS}.`, error: true });
   };
+
+  const pick = () => {
+    setNavOpen(false);
+    picker.current?.click();
+  };
+
+  const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');
+
+  const waiting = answering && latest?.role === 'model' && !latest.text && !latest.charts;
+  const sources = messages.findLast(({ role }) => role === 'model')?.sources ?? [];
+  const pocket: PocketState = dragging ? 'drop' : reading ? 'read' : waiting ? (sources.length ? 'found' : 'search') : 'rest';
 
   return (
-    <div className="h-screen bg-transparent flex overflow-hidden transition-colors duration-300">
-      {/* Toast Notification */}
-      {toast && (
-        <div className="fixed top-4 right-4 z-50 animate-fade-slide-up">
-          <div
-            className={`
-              px-4 py-3 rounded-lg shadow-lg border flex items-center gap-3 backdrop-blur-lg
-              ${toast.type === 'success'
-                ? 'bg-green-900/90 border-green-700 text-green-100'
-                : toast.type === 'error'
-                ? 'bg-red-900/90 border-red-700 text-red-100'
-                : 'bg-blue-900/90 border-blue-700 text-blue-100'
-              }
-            `}
-          >
-            {toast.type === 'success' ? (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-            ) : toast.type === 'error' ? (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            ) : (
-              <svg className="w-5 h-5 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-            )}
-            <span className="text-sm font-medium">{toast.message}</span>
-            <button
-              onClick={() => setToast(null)}
-              className="ml-2 text-current opacity-70 hover:opacity-100 transition-opacity"
+    <MotionConfig transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 0.8, 0.3, 1] }}>
+      <div
+        className="flex h-dvh overflow-hidden"
+        onDragOver={(event) => {
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          if (!reading) setDragging(true);
+        }}
+        onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setDragging(false)}
+        onDrop={(event) => {
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          setDragging(false);
+          if (!reading) receive([...event.dataTransfer.files], { x: event.clientX, y: event.clientY });
+        }}
+      >
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          accept={ACCEPT}
+          onChange={(event) => {
+            receive([...(event.target.files ?? [])]);
+            event.target.value = '';
+          }}
+        />
+
+        <Sidebar
+          ref={sidebar}
+          open={navOpen}
+          documents={documents}
+          documentsError={documentsError}
+          openDocument={openDocument?.name}
+          justAdded={justAdded}
+          uploading={reading !== null}
+          syncing={syncing}
+          sessions={sessions}
+          sessionId={sessionId}
+          onClose={closeNav}
+          onNewChat={startNewChat}
+          onAddFiles={pick}
+          onSync={sync}
+          onRetry={refresh}
+          onOpenDocument={showDocument}
+          onDeleteDocument={confirmDeleteDocument}
+          onOpenSession={openSession}
+          onDeleteSession={confirmDeleteSession}
+        />
+        {navOpen && <div aria-hidden className="appear fixed inset-0 z-20 bg-scrim lg:hidden" onClick={closeNav} />}
+
+        <main
+          ref={main}
+          inert={navOpen}
+          className="relative flex min-w-0 flex-1 flex-col overflow-clip bg-page lg:my-2 lg:mr-2 lg:rounded-[14px] lg:shadow-[0_0_0_1px_var(--line)]"
+        >
+          <div className="flex h-14 shrink-0 items-center gap-1 px-2 lg:hidden">
+            <IconButton
+              ref={menuButton}
+              label="Open sidebar"
+              aria-expanded={navOpen}
+              onClick={() => {
+                flushSync(() => setNavOpen(true));
+                sidebar.current?.focus();
+              }}
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
+              <Menu size={20} />
+            </IconButton>
+            <p className="flex-1 truncate text-center font-semibold">Contextual RAG Chat</p>
+            <IconButton label="Start a new chat" onClick={startNewChat}>
+              <SquarePen size={18} />
+            </IconButton>
           </div>
-        </div>
-      )}
-      {/* Sidebar */}
-      <Sidebar 
-        items={[
-          {
-            id: 'new-chat',
-            label: 'New chat',
-            icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-              </svg>
-            ),
-            onClick: handleNewChat,
-          },
-        ]}
-        sessions={sessions}
-        currentSessionId={currentSessionId}
-        onSelectSession={handleSelectSession}
-        onDeleteSession={handleDeleteClick}
-        onNewChat={handleNewChat}
-      />
 
-      {/* Main Content - Split Screen Layout */}
-      <main className="flex-1 flex flex-row ml-16 overflow-hidden">
-        {/* Chat Area - Dynamic Width */}
-        <div className={`flex-1 flex flex-col transition-all duration-300 ${
-          selectedDocument ? 'lg:w-1/2' : 'w-full'
-        } ${!isUploading && messages.length > 0 ? 'overflow-hidden' : 'overflow-y-auto'}`}>
-        {/* CRITICAL: Chat Interface only appears if NOT uploading AND has messages */}
-        {/* This ensures UI stays on upload page during entire upload process */}
-        {!isUploading && messages.length > 0 ? (
-          /* Chat Interface */
-          <div className="flex-1 flex flex-col h-full overflow-hidden bg-transparent transition-colors duration-300">
-            <ChatContainer>
-              {messages
-                .filter((message) => {
-                  // Show user messages always
-                  // Show AI messages only if they have text or if currently streaming
-                  if (message.isUser) return true;
-                  // Show AI message if it has text, or if it's the last message and currently loading (streaming)
-                  const isLastMessage = messages[messages.length - 1]?.id === message.id;
-                  return message.text.trim() || (isLastMessage && isLoading);
-                })
-                .map((message, index) => {
-                  // Check if this is the last AI message (for regenerate button)
-                  const isLastAIMessage = !message.isUser && 
-                    (index === messages.length - 1 || 
-                     (index < messages.length - 1 && messages[index + 1]?.isUser));
-                  
-                  return (
-                    <ChatBubble
-                      key={message.id}
-                      message={message.text || (isLoading && index === messages.length - 1 ? '' : message.text)}
-                      isUser={message.isUser}
-                      timestamp={message.timestamp}
-                      attachment={message.attachment}
-                      sources={message.sources}
-                      onViewDocument={(fileName) => setSelectedDocument(fileName)}
-                      onRegenerate={!message.isUser ? handleRegenerate : undefined}
-                      isLastMessage={isLastAIMessage}
-                    />
-                  );
-                })}
-              {/* Show typing indicator only if loading and no AI message bubble is shown */}
-              {isLoading && 
-               messages.length > 0 && 
-               messages[messages.length - 1]?.isUser && (
-                <TypingIndicator />
-              )}
-              <div ref={chatEndRef} />
-            </ChatContainer>
-
-            <ChatInput 
-              onSend={handleSendMessage}
-              onFileUpload={handleChatFileUpload}
-              isLoading={isLoading}
-              availableDocuments={availableDocuments}
-              selectedDocFilters={selectedDocFilters}
-              onSelectedDocFiltersChange={setSelectedDocFilters}
-            />
-          </div>
-        ) : (
-          /* Hero Section - Gemini 2025 Style */
-          <div className="flex-1 overflow-y-auto px-4 py-12">
-            <div className="w-full max-w-[900px] mx-auto min-h-full flex flex-col items-center justify-center">
-              <div className="text-center mb-12 animate-fade-slide-up">
-                <h1 className="text-5xl sm:text-6xl font-bold text-neutral-100 mb-4 leading-tight tracking-tight transition-colors duration-300">
-                  Hello again 👋
-                </h1>
-                <p className="text-xl sm:text-2xl text-neutral-400 font-normal transition-colors duration-300">
-                  What can I help you explore today?
-                </p>
-              </div>
-
-              {/* Upload Card */}
-              <div className="max-w-2xl mx-auto mb-8 animate-fade-slide-up" style={{ animationDelay: '0.1s' }}>
-                <UploadCard
-                  onFileSelect={handleFileSelect}
-                  onStartProcessing={handleStartProcessing}
-                  onRemoveFile={handleRemoveFile}
-                  selectedFiles={selectedFiles}
-                  isUploading={isUploading}
-                  uploadProgress={uploadProgress}
-                />
-              </div>
-
-              {/* Question Suggestions */}
-              {suggestions.length > 0 && (
-                <div className="max-w-4xl mx-auto mb-8 animate-fade-slide-up" style={{ animationDelay: '0.15s' }}>
-                  <h2 className="text-lg font-semibold text-neutral-300 mb-4 text-center">
-                    Suggested Questions
-                  </h2>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {suggestions.map((question, index) => (
-                      <button
-                        key={index}
-                        onClick={() => handleSendMessage(question)}
-                        disabled={isLoading}
-                        className="text-left px-5 py-4 bg-neutral-800/50 hover:bg-neutral-800 border border-neutral-700 hover:border-neutral-600 rounded-xl transition-all duration-200 hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed group"
+          {/* Leaves room for a document on wide screens, and hides under it on others. */}
+          <div className={`relative min-h-0 flex-1 [container-type:size] ${openDocument ? 'max-xl:invisible xl:mr-[44vw]' : ''}`}>
+            {started && (
+              <Conversation
+                messages={messages}
+                answering={answering}
+                documents={documents ?? []}
+                suggestions={reading ? [] : (suggestions ?? [])}
+                activeCitation={openDocument?.citation?.id}
+                onOpenSource={showDocument}
+                onRegenerate={regenerate}
+                onAsk={send}
+              />
+            )}
+            <div ref={dock} className="dock" data-open={started ? undefined : ''}>
+              <div className="mx-auto w-full max-w-[712px] px-4 pb-3 sm:px-6">
+                <div className="relative">
+                  <AnimatePresence initial={false}>
+                    {!started && (
+                      <motion.div
+                        key="heading"
+                        data-glide
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0, transition: { duration: reduced ? 0 : 0.12 } }}
+                        className="absolute inset-x-0 bottom-[calc(100%+var(--sheet)*1.14+38px)]"
                       >
-                        <div className="flex items-start gap-3">
-                          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-blue-600/20 flex items-center justify-center mt-0.5 group-hover:bg-blue-600/30 transition-colors">
-                            <svg
-                              className="w-4 h-4 text-blue-400"
-                              fill="none"
-                              stroke="currentColor"
-                              viewBox="0 0 24 24"
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                strokeWidth={2}
-                                d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"
-                              />
-                            </svg>
-                          </div>
-                          <p className="text-neutral-200 text-sm leading-relaxed flex-1">
-                            {question}
-                          </p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                        <StartHeading dragging={dragging} empty={empty} error={documents ? '' : documentsError} />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                  {empty && !started ? (
+                    <EmptyPocket dragging={dragging} onAdd={pick} />
+                  ) : (
+                    <Pocket
+                      files={files}
+                      state={pocket}
+                      docked={started}
+                      lit={reading ? [reading.name] : sources}
+                      scope={waiting ? (messages.findLast(({ role }) => role === 'user')?.scope ?? []) : []}
+                      added={arriving.names}
+                      from={arriving.from}
+                      onOpen={showDocument}
+                    />
+                  )}
+                  <Composer
+                    ref={composer}
+                    documents={documents ?? []}
+                    scope={scope}
+                    answering={answering}
+                    dragging={dragging}
+                    reading={reading?.label ?? ''}
+                    onScopeChange={setScope}
+                    onAdd={pick}
+                    onSend={send}
+                  />
+                  {!started && suggestions && (
+                    <SuggestedQuestions questions={suggestions} disabled={reading !== null} onAsk={send} className="absolute inset-x-0 top-full pt-4" />
+                  )}
                 </div>
-              )}
-
-              {/* Document List */}
-              <div className="max-w-2xl mx-auto animate-fade-slide-up" style={{ animationDelay: '0.2s' }}>
-                <DocumentList 
-                  onDocumentDeleted={() => {
-                    // Optionally refresh or show notification when document is deleted
-                    console.log('Document deleted, list refreshed');
-                    // Refresh suggestions when document is deleted
-                    setSuggestions([]);
-                  }}
-                  refreshTrigger={documentListRefreshTrigger}
-                />
+                <p className={`mt-2.5 text-center text-xs text-muted transition-opacity duration-300 ${started ? '' : 'opacity-0'}`}>AI can make mistakes. Check the source.</p>
               </div>
             </div>
           </div>
-        )}
-        </div>
 
-        {/* PDF Viewer Panel - Split Screen (Desktop) / Overlay (Mobile) */}
-        <AnimatePresence mode="wait">
-          {selectedDocument && (
-            <motion.div
-              key="pdf-panel"
-              initial={{ x: '100%', opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: '100%', opacity: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 30 }}
-              className="hidden lg:flex lg:w-1/2"
-            >
-              <PDFViewerPanel
-                fileName={selectedDocument}
-                onClose={() => setSelectedDocument(null)}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
-        
-        {/* Mobile PDF Viewer (Overlay) - No animation needed, handled by PDFViewerPanel */}
-        {selectedDocument && (
-          <div className="lg:hidden">
-            <PDFViewerPanel
-              fileName={selectedDocument}
-              onClose={() => setSelectedDocument(null)}
-            />
+          <AnimatePresence>
+            {openDocument && <DocumentPanel document={openDocument} onClose={closeDocument} onDownload={download} />}
+          </AnimatePresence>
+        </main>
+
+        <p role="status" className="sr-only">{justAdded.length && !reading ? `${countFiles(justAdded.length)} added` : ''}</p>
+
+        {/* Outside the page, which a document or the drawer can cover. */}
+        {notice && (
+          <div
+            role={notice.error ? 'alert' : 'status'}
+            className="rise fixed inset-x-0 top-4 z-40 mx-auto flex w-fit max-w-[min(560px,calc(100%-32px))] items-center gap-2.5 rounded-[12px] bg-raised py-1.5 pr-1.5 pl-4 shadow-float"
+          >
+            {notice.error && <CircleAlert size={17} className="text-danger-text" />}
+            <p className="min-w-0 py-1 [overflow-wrap:anywhere]">{notice.text}</p>
+            <IconButton label="Dismiss message" onClick={() => setNotice(null)}>
+              <X size={16} />
+            </IconButton>
           </div>
         )}
 
-        {/* Delete Confirmation Dialog */}
-        <ConfirmDialog
-          isOpen={deleteConfirm.isOpen}
-          title="Delete Chat"
-          message={`Are you sure you want to delete "${deleteConfirm.sessionTitle}"? This action cannot be undone and all messages in this chat will be permanently deleted.`}
-          confirmText="Delete"
-          cancelText="Cancel"
-          onConfirm={handleDeleteSession}
-          onCancel={() => setDeleteConfirm({ isOpen: false, sessionId: null, sessionTitle: '' })}
-          variant="danger"
-        />
-      </main>
-    </div>
+        {confirmation && (
+          <ConfirmDialog title={confirmation.title} body={confirmation.body} onConfirm={confirm} onClose={() => setConfirmation(null)} />
+        )}
+      </div>
+    </MotionConfig>
   );
 }
