@@ -59,7 +59,9 @@ export function land(page: HTMLElement, view: Element, ready?: Promise<unknown>)
     { duration: 640, easing: EASE, fill: 'forwards' },
   );
   const cover = hide(page, 5000);
-  Promise.all([flight.finished, ready]).finally(() => {
+  // A page that never gets drawn must not leave its copy behind.
+  const limit = new Promise((resolve) => setTimeout(resolve, 3000));
+  Promise.all([flight.finished, Promise.race([ready, limit])]).finally(() => {
     cover.cancel();
     copy.remove();
   });

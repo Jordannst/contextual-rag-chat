@@ -110,14 +110,18 @@ function useWidth(element: RefObject<HTMLElement | null>) {
   return width;
 }
 
+const NO_PAGES: PDFPageProxy[] = [];
+
 /** The pages of a file and the passages behind a citation. Undefined while they are looked up. */
 function useEvidence(pdf: PDFDocumentProxy, id = '', claim = '') {
-  const [pages, setPages] = useState<PDFPageProxy[]>([]);
-  const [result, setResult] = useState<{ id: string; highlights: Highlight[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ pdf: PDFDocumentProxy; pages: PDFPageProxy[] } | null>(null);
+  const [result, setResult] = useState<{ id: string; pages: PDFPageProxy[]; highlights: Highlight[] } | null>(null);
+  // A new version of the file can have fewer pages, so nothing of the old one may be used with it.
+  const pages = loaded?.pdf === pdf ? loaded.pages : NO_PAGES;
 
   useEffect(() => {
     let current = true;
-    getPages(pdf).then((loaded) => current && setPages(loaded), console.error);
+    getPages(pdf).then((pages) => current && setLoaded({ pdf, pages }), console.error);
     return () => {
       current = false;
     };
@@ -127,15 +131,15 @@ function useEvidence(pdf: PDFDocumentProxy, id = '', claim = '') {
     if (!id || !pages.length) return;
     let current = true;
     locate(pages, { id, claim }).then(
-      (highlights) => current && setResult({ id, highlights }),
-      () => current && setResult({ id, highlights: [] }),
+      (highlights) => current && setResult({ id, pages, highlights }),
+      () => current && setResult({ id, pages, highlights: [] }),
     );
     return () => {
       current = false;
     };
   }, [pages, id, claim]);
 
-  return { pages, highlights: id && result?.id === id ? result.highlights : undefined };
+  return { pages, highlights: id && result?.id === id && result.pages === pages ? result.highlights : undefined };
 }
 
 type PdfViewProps = { pdf: PDFDocumentProxy; citation?: CitedClaim; onPlace: (place: string) => void };
@@ -162,6 +166,9 @@ export function PdfView({ pdf, citation, onPlace }: PdfViewProps) {
   };
 
   useEffect(track, [pages, width, onPlace]);
+
+  // A page that is still flying in does not wait for a viewer that was closed.
+  useEffect(() => () => painted.current?.resolve(), []);
 
   // Goes to the evidence. A page that was picked up from the answer lands here.
   useEffect(() => {

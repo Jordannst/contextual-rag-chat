@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { errorMessage, getFile } from './api';
 import { readTable, type Table } from './csv';
 import { fileKind } from './files';
@@ -9,6 +9,14 @@ export type Content = { kind: 'pdf'; pdf: PDFDocumentProxy; view: typeof import(
 
 // ponytail: whole files, kept for the visit. Let the backend make thumbnails if libraries get large.
 const contents = new Map<string, Promise<Content>>();
+
+/** Goes up when a file is forgotten, so what is on screen reads it again. */
+let version = 0;
+const watchers = new Set<() => void>();
+const watch = (onChange: () => void) => {
+  watchers.add(onChange);
+  return () => void watchers.delete(onChange);
+};
 
 async function read(name: string, source?: Blob): Promise<Content> {
   const kind = fileKind(name);
@@ -36,14 +44,15 @@ export function readFile(name: string, source?: Blob): Promise<Content> {
 
 /** For a file that was deleted or replaced. */
 export function forgetFile(name: string) {
-  contents.get(name)?.then((content) => {
-    if (content.kind === 'pdf') content.pdf.loadingTask.destroy();
-  }, () => {});
+  // ponytail: an old PDF stays in memory for the visit. Destroying it breaks the pages that still show it.
   contents.delete(name);
+  version++;
+  watchers.forEach((onChange) => onChange());
 }
 
 export function useContent(name: string): { content?: Content; error?: string } {
   const [result, setResult] = useState<{ name: string; content?: Content; error?: string }>({ name });
+  const read = useSyncExternalStore(watch, () => version, () => version);
   useEffect(() => {
     let current = true;
     readFile(name).then(
@@ -53,6 +62,6 @@ export function useContent(name: string): { content?: Content; error?: string } 
     return () => {
       current = false;
     };
-  }, [name]);
+  }, [name, read]);
   return result.name === name ? result : {};
 }
