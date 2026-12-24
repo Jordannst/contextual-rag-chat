@@ -1,233 +1,461 @@
 @import "tailwindcss";
 
-/* Tailwind v4 dark mode configuration */
-@theme {
-  --color-scheme: light dark;
-}
-
-/* Gemini 2025 Color Variables - Light Mode */
 :root {
-  --bg-primary: #ffffff;
-  --bg-secondary: #fafafa;
-  --bg-gradient-start: #fafafa;
-  --bg-gradient-end: #f1f3f4;
-  --text-heading: #1f1f1f;
-  --text-body: #1f1f1f;
-  --text-subtle: #5f6368;
-  --text-muted: #9aa0a6;
-  --border-subtle: #e5e5e5;
-  --user-bubble: #f7f7f7;
-  --ai-bubble: #ffffff;
-  --ai-bubble-border: #e5e5e5;
-  --focus-ring: rgba(66, 133, 244, 0.2);
-  --accent-blue: #4285F4;
-  --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --shadow-medium: 0 1px 3px 0 rgba(0, 0, 0, 0.1);
-}
+  color-scheme: dark;
 
-/* Gemini 2025 Color Variables - Dark Mode */
-.dark {
-  --bg-primary: #0e0e0f;
-  --bg-secondary: #121212;
-  --bg-gradient-start: #0e0e0f;
-  --bg-gradient-end: #121214;
-  --text-heading: #ededed;
-  --text-body: #c5c5c7;
-  --text-subtle: #8a8a8e;
-  --text-muted: #8a8a8e;
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --user-bubble: #222225;
-  --user-bubble-border: rgba(255, 255, 255, 0.08);
-  --ai-bubble: #1a1a1c;
-  --ai-bubble-border: rgba(255, 255, 255, 0.06);
-  --focus-ring: rgba(138, 180, 248, 0.25);
-  --accent-blue: #8ab4f8;
-  --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
-  --shadow-medium: 0 2px 4px 0 rgba(0, 0, 0, 0.4);
+  /* Night: the room, the desk and what lies on it. */
+  --base: oklch(0.142 0.006 285);
+  --page: oklch(0.183 0.007 285);
+  --well: oklch(0.155 0.006 285);
+  --raised: oklch(0.238 0.009 285);
+  --hover: oklch(0.282 0.011 285);
+  --line: oklch(0.96 0.01 285 / 0.09);
+  --line-strong: oklch(0.54 0.015 285);
+  --ink: oklch(0.958 0.008 88);
+  --soft: oklch(0.855 0.01 88);
+  --muted: oklch(0.705 0.012 285);
+
+  /* Paper: documents, and the one action that matters. */
+  --paper: oklch(0.955 0.013 88);
+  --paper-hover: oklch(0.985 0.008 88);
+  --on-paper: oklch(0.225 0.012 285);
+  --on-paper-muted: oklch(0.46 0.012 285);
+  --paper-line: oklch(0.225 0.012 285 / 0.16);
+
+  /* Highlighter yellow: evidence only. */
+  --evidence: #ffe14a;
+  --on-evidence: oklch(0.225 0.012 285);
+
+  --danger: oklch(0.56 0.19 27);
+  --danger-hover: oklch(0.61 0.19 27);
+  --on-danger: oklch(0.985 0.008 27);
+  --danger-text: oklch(0.79 0.115 25);
+  --danger-tint: oklch(0.29 0.06 22);
+
+  --file-pdf: oklch(0.72 0.155 27);
+  --file-sheet: oklch(0.77 0.125 162);
+  --file-doc: oklch(0.73 0.115 252);
+
+  --scrim: oklch(0.1 0.006 285 / 0.68);
+  --float: 0 0 0 1px oklch(0.96 0.01 285 / 0.12), 0 24px 60px -12px oklch(0.05 0.005 285 / 0.85);
+  --glide: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @theme inline {
-  --color-background: var(--bg-primary);
-  --color-foreground: var(--text-body);
-  --font-sans: 'Inter Variable', system-ui, -apple-system, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), var(--font-geist-mono), 'Courier New', monospace;
+  --color-*: initial;
+  --color-base: var(--base);
+  --color-page: var(--page);
+  --color-well: var(--well);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-muted: var(--muted);
+  --color-paper: var(--paper);
+  --color-paper-hover: var(--paper-hover);
+  --color-on-paper: var(--on-paper);
+  --color-on-paper-muted: var(--on-paper-muted);
+  --color-paper-line: var(--paper-line);
+  --color-evidence: var(--evidence);
+  --color-on-evidence: var(--on-evidence);
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+  --color-on-danger: var(--on-danger);
+  --color-danger-text: var(--danger-text);
+  --color-danger-tint: var(--danger-tint);
+  --color-file-pdf: var(--file-pdf);
+  --color-file-sheet: var(--file-sheet);
+  --color-file-doc: var(--file-doc);
+  --color-scrim: var(--scrim);
+
+  --font-sans: "Mona Sans Variable", system-ui, sans-serif;
+  --radius-control: 9px;
+  --radius-box: 18px;
+  --shadow-float: var(--float);
+  --ease-out: cubic-bezier(0.22, 0.8, 0.3, 1);
+  --ease-glide: var(--glide);
 }
 
-* {
-  transition: background-color 300ms ease, color 300ms ease, border-color 300ms ease;
+@layer base {
+  body {
+    background: var(--base);
+    color: var(--ink);
+    font: 400 14px/1.45 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  label:has(input),
+  a {
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--evidence);
+    color: var(--on-evidence);
+  }
+
+  .lucide {
+    flex-shrink: 0;
+    stroke-width: 1.75;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
 }
 
-body {
-  background: transparent;
-  color: var(--text-body);
-  font-family: var(--font-sans);
+/* Markdown answers */
+@layer components {
+  .answer {
+    color: var(--soft);
+    font-size: 17px;
+    line-height: 1.65;
+    overflow-wrap: break-word;
+  }
+  .answer > * + * {
+    margin-top: 14px;
+  }
+  .answer :is(h1, h2, h3, h4) {
+    color: var(--ink);
+    font-size: 18px;
+    font-weight: 650;
+    line-height: 1.35;
+  }
+  .answer > * + :is(h1, h2, h3, h4) {
+    margin-top: 26px;
+  }
+  .answer strong {
+    color: var(--ink);
+    font-weight: 700;
+  }
+  .answer :is(ul, ol) {
+    padding-left: 22px;
+    list-style: disc;
+  }
+  .answer ol {
+    list-style: decimal;
+  }
+  .answer li + li,
+  .answer li > :is(ul, ol) {
+    margin-top: 6px;
+  }
+  .answer li::marker {
+    color: var(--muted);
+  }
+  .answer a {
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-underline-offset: 3px;
+  }
+  .answer code {
+    padding: 2px 5px;
+    border-radius: 5px;
+    background: var(--raised);
+    font: 0.875em/1.5 ui-monospace, Consolas, monospace;
+  }
+  .answer pre {
+    overflow-x: auto;
+    padding: 14px 16px;
+    border-radius: var(--radius-control);
+    background: var(--well);
+  }
+  .answer .table-scroll {
+    overflow-x: auto;
+  }
+  .answer table {
+    width: 100%;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+  }
+  .answer :is(th, td) {
+    padding: 9px 16px 9px 0;
+    text-align: left;
+  }
+  .answer th {
+    color: var(--muted);
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  .answer td {
+    border-top: 1px solid var(--line);
+  }
+  .answer pre code {
+    padding: 0;
+    background: none;
+  }
+  .answer blockquote {
+    color: var(--muted);
+    font-style: italic;
+  }
 }
 
-html {
-  background: var(--bg-primary);
+/* The question box. It waits in the middle of the page and settles at the bottom with the first question. */
+.dock {
+  --sheet: 128px;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 10;
+  transition: translate 720ms var(--glide);
+}
+/* The lamp over the desk, while the files lie there for a new question. */
+.dock::before {
+  content: "";
+  position: absolute;
+  inset: -100cqh 0 -50cqh;
+  z-index: -1;
+  background: radial-gradient(58% 46% at 50% 52%, oklch(0.3 0.016 88 / 0.62), transparent);
+  opacity: 0;
+  transition: opacity 600ms ease-out;
+  pointer-events: none;
+}
+.dock[data-open]::before {
+  opacity: 1;
+}
+.dock[data-open] {
+  /* The heading above it must stay on the page of a low window. */
+  translate: 0 max(396px - 100cqh, 118px - 50cqh);
+}
+@media (width < 640px) {
+  .dock {
+    --sheet: 96px;
+  }
+}
+@media (height < 620px) {
+  .dock {
+    --sheet: 76px;
+  }
 }
 
-/* Smooth scrolling */
-html {
-  scroll-behavior: smooth;
+/* The files, standing in the question box like papers in a pocket. */
+.pocket {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 26px;
+  /* Cuts the sheets off behind the box, so none of them shows below it. */
+  clip-path: inset(-100vh -100vw 0);
+  container-type: inline-size;
 }
-
-/* Custom scrollbar - Gemini 2025 style */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.15);
+.pocket-sheet {
+  --gap: min(var(--sheet) * 0.92, (100cqw - var(--sheet) - 60px) / var(--steps));
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: var(--sheet);
+  aspect-ratio: 210 / 297;
+  /* The cover stays a hair inside the edge. Otherwise light paper shines through where the shade is anti-aliased. */
+  padding: 1px;
+  overflow: hidden;
   border-radius: 4px;
+  background: var(--paper) content-box;
+  color: var(--on-paper);
+  box-shadow: 0 0 0 1px oklch(0.1 0.006 285 / 0.4), 0 14px 34px -10px oklch(0.05 0.005 285 / 0.8);
+  text-align: left;
+  transform: translate(calc(-50% + var(--from-middle) * var(--gap) + var(--part, 0px)), calc(var(--sheet) * var(--lift) * -1)) rotate(var(--tilt));
+  transition: transform 620ms var(--glide), box-shadow 400ms ease-out;
+  transition-delay: calc(var(--index) * 18ms);
 }
-
-.dark ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+.pocket-sheet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--page);
+  opacity: var(--fog);
+  transition: opacity 420ms ease-out;
 }
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.25);
+.pocket-sheet[data-lit] {
+  box-shadow: 0 0 0 1px oklch(0.1 0.006 285 / 0.4), 0 0 70px 4px oklch(0.92 0.09 95 / 0.24);
 }
-
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
-}
-
-/* Gemini 2025 Animations */
-@keyframes fadeSlideUp {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes subtleScale {
-  from {
-    transform: scale(1);
-  }
-  to {
-    transform: scale(1.01);
+@media (hover: hover) {
+  .pocket-sheet:hover {
+    --fog: 0;
+    transform: translate(calc(-50% + var(--from-middle) * var(--gap) + var(--part, 0px)), calc(var(--sheet) * var(--lift) * -1 - 14px)) rotate(var(--tilt));
+    transition-duration: 260ms;
+    transition-delay: 0s;
   }
 }
 
-@keyframes blink {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.3;
-  }
+/* A reading light that passes over the files. All sheets show their part of the same wide shade. */
+@keyframes lamp {
+  from { transform: translateX(-24%); }
+  to { transform: translateX(24%); }
+}
+.pocket[data-state="search"] .pocket-sheet::before {
+  --shade: color-mix(in oklab, var(--page) 76%, transparent);
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 calc(50% - 130cqw - var(--from-middle) * var(--gap));
+  z-index: 1;
+  width: 260cqw;
+  background: linear-gradient(96deg, var(--shade) 42%, transparent 48.5% 51.5%, var(--shade) 58%);
+  animation: appear 260ms ease-out backwards, lamp 980ms cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+/* The dark takes over from the light at once. If it came up slowly, all sheets would flash first. */
+.pocket[data-state="found"] .pocket-sheet::after {
+  transition-duration: 0s;
 }
 
-@keyframes pulseGlow {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(138, 180, 248, 0.4);
-  }
-  50% {
-    box-shadow: 0 0 0 4px rgba(138, 180, 248, 0.1);
-  }
+/* A page under the same light: only the lines around the evidence stay bright. */
+.page-shade {
+  --shade: oklch(0.4 0.006 75);
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: multiply;
+  opacity: 0;
+  transition: opacity 700ms ease-out;
+  pointer-events: none;
+}
+[data-lamp] .page-shade {
+  opacity: 1;
+  /* A page that flies in lands first. */
+  transition-delay: 600ms;
 }
 
-/* Aurora Blob Floating Animations */
-@keyframes float-1 {
-  0%, 100% {
-    transform: translate(0, 0) scale(1);
-  }
-  33% {
-    transform: translate(30px, -30px) scale(1.1);
-  }
-  66% {
-    transform: translate(-20px, 20px) scale(0.9);
-  }
+/* PDF text layer, reduced from pdfjs-dist/web/pdf_viewer.css */
+.hiddenCanvasElement {
+  display: none;
+}
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  forced-color-adjust: none;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+.textLayer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.textLayer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.textLayer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
 }
 
-@keyframes float-2 {
-  0%, 100% {
-    transform: translate(0, 0) scale(1);
+/* The evidence sweep: a highlighter pulled from left to right. */
+@keyframes sweep {
+  from { transform: scaleX(0); }
+}
+@keyframes sweep-text {
+  from { background-size: 0 100%; }
+}
+.evidence-line {
+  position: absolute;
+  background: var(--evidence);
+  border-radius: 2px;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  transform-origin: left;
+  animation: sweep 500ms linear backwards;
+}
+.evidence-text {
+  background: linear-gradient(var(--evidence), var(--evidence)) no-repeat 0 0 / 100% 100%;
+  color: var(--on-evidence);
+  animation: sweep-text 500ms linear backwards;
+}
+[data-settled] :is(.appear, .evidence-line, .evidence-text) {
+  animation: none;
+}
+
+/* State changes */
+@keyframes rise {
+  from { opacity: 0; translate: 0 10px; }
+}
+@keyframes appear {
+  from { opacity: 0; }
+}
+/* Both ends are written out: a clip does not blend with `none`, it only switches halfway. */
+@keyframes unroll {
+  from { clip-path: inset(0 0 100% 0 round 7px); }
+  to { clip-path: inset(0 round 7px); }
+}
+@keyframes grow {
+  from { clip-path: inset(88% 0 0 0); }
+  /* Past the edge, so the title does not wait for the slow end. */
+  to { clip-path: inset(-8% 0 0 0); }
+}
+@keyframes breathe {
+  50% { opacity: 0.5; }
+}
+@keyframes just-added {
+  0%, 50% { background-color: var(--raised); }
+}
+.rise {
+  animation: rise 420ms var(--glide) backwards;
+}
+.appear {
+  animation: appear 240ms ease-out backwards;
+}
+/* A page is pulled out from under the answer. */
+.unroll {
+  animation: unroll 620ms var(--glide) backwards;
+}
+/* The bars of a chart come up from their baseline. */
+.grow {
+  animation: grow 1100ms cubic-bezier(0.5, 0, 0.1, 1) backwards;
+}
+.breathe {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+.just-added {
+  animation: just-added 3.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
   }
-  33% {
-    transform: translate(-40px, 40px) scale(1.15);
+  .rise,
+  .appear,
+  .unroll,
+  .grow,
+  .breathe,
+  .pocket[data-state="search"] .pocket-sheet::before,
+  .evidence-line,
+  .evidence-text,
+  .just-added {
+    animation: none;
   }
-  66% {
-    transform: translate(25px, -25px) scale(0.85);
-  }
-}
-
-@keyframes float-3 {
-  0%, 100% {
-    transform: translate(0, 0) scale(1);
-  }
-  33% {
-    transform: translate(50px, -50px) scale(1.2);
-  }
-  66% {
-    transform: translate(-50px, 50px) scale(0.8);
-  }
-}
-
-.animate-float-1 {
-  animation: float-1 20s ease-in-out infinite;
-}
-
-.animate-float-2 {
-  animation: float-2 25s ease-in-out infinite;
-}
-
-.animate-float-3 {
-  animation: float-3 30s ease-in-out infinite;
-}
-
-.animate-fade-slide-up {
-  animation: fadeSlideUp 0.15s ease-out;
-}
-
-.animate-subtle-hover:hover {
-  transform: scale(1.01);
-  transition: transform 0.2s ease-out;
-}
-
-.animate-blink {
-  animation: blink 1.4s infinite;
-}
-
-.animate-pulse-glow {
-  animation: pulseGlow 2s ease-in-out infinite;
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes scale-in {
-  from {
-    opacity: 0;
-    transform: scale(0.95) translateY(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-.animate-fade-in {
-  animation: fade-in 0.2s ease-out;
-}
-
-.animate-scale-in {
-  animation: scale-in 0.2s ease-out;
 }
