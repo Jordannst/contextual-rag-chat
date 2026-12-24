@@ -195,7 +195,8 @@ Production-grade reliability mechanisms:
 | **React** | 19.2.0 | UI library |
 | **TypeScript** | 5+ | Type-safe JavaScript |
 | **Tailwind CSS** | 4+ | Utility-first CSS framework |
-| **@fontsource-variable/inter** | 5.2.8 | Inter font family (self-hosted) |
+| **@fontsource-variable/mona-sans** | 5.3.1 | Mona Sans font family (self-hosted) |
+| **pdfjs-dist** | 5.6.205 | PDF pages with a text layer in the document panel |
 | **Framer Motion** | 12.23.24 | Animation library |
 | **Lucide React** | 0.555.0 | Icon library |
 | **React Markdown** | 10.1.0 | Markdown rendering for chat messages |
@@ -574,7 +575,7 @@ custom_config = r'--oem 3 --psm 6'  # Tesseract PSM mode
 
 #### Text Documents (PDF, TXT, DOCX)
 
-1. Click the upload area or drag and drop files
+1. Drop files anywhere in the window, or click the plus button in the question box. There is no separate upload step
 2. Supported formats: PDF, TXT, DOCX
 3. The system will automatically:
    - Extract text content
@@ -595,13 +596,13 @@ custom_config = r'--oem 3 --psm 6'  # Tesseract PSM mode
 
 ### Using RAG Chat (Text Documents)
 
-1. Select uploaded text documents from the document list
-2. Type your question in natural language
-3. The system will:
+1. Type your question in natural language. It looks through all files, unless you pick some of them in the file menu of the question box
+2. The system will:
    - Perform hybrid search (vector + full-text)
    - Retrieve relevant chunks
    - Generate contextual response with citations
    - Stream response in real-time
+3. Below the answer, the passage it came from is cut out of the file. Open it to read the whole page with that passage highlighted
 
 **Example Queries**:
 - "What is the main topic of this document?"
@@ -868,29 +869,25 @@ ai-rag-chatbot/
 │   └── main.go                  # Application entry point
 │
 ├── components/                   # React components
-│   ├── chat/                    # Chat components
-│   │   ├── ChatBubble.tsx       # Message bubble
-│   │   ├── ChatContainer.tsx    # Chat container
-│   │   ├── ChatInput.tsx        # Input with attachment upload
-│   │   └── TypingIndicator.tsx  # Loading indicator
-│   │
-│   ├── layout/                  # Layout components
-│   │   └── Sidebar.tsx          # Session sidebar
-│   │
-│   ├── upload/                  # Upload components
-│   │   ├── UploadCard.tsx       # Upload interface
-│   │   └── DocumentList.tsx     # Document list
-│   │
-│   └── ui/                      # UI primitives
-│       ├── PDFViewerPanel.tsx  # PDF viewer
-│       └── ConfirmDialog.tsx   # Confirmation dialog
+│   ├── sidebar.tsx              # Files and chats
+│   ├── start-screen.tsx         # Heading and suggested questions
+│   ├── composer.tsx             # Question box, attachments and file scope
+│   ├── pocket.tsx               # The files as sheets of paper behind the question box
+│   ├── conversation.tsx         # Questions, answers and source chips
+│   ├── paper.tsx                # File covers, and the passage under an answer
+│   ├── document-panel.tsx       # The open file, with the source passage highlighted
+│   ├── pdf-view.tsx             # PDF pages, covers and passages
+│   ├── evidence.tsx             # Helpers shared by the previews
+│   ├── confirm-dialog.tsx       # Confirmation dialog
+│   └── ui.tsx                   # Buttons, file icons and logo
+│
+├── lib/                          # API client, evidence matching, parsers, page transitions, and tests
 │
 ├── my-app/                       # Frontend Next.js
 │   └── Dockerfile               # Docker image for Next.js
 │
-├── public/                       # Static assets
+├── public/                       # PDF reader data, copied here by npm run dev and build
 ├── package.json                  # Frontend dependencies
-├── tailwind.config.js           # Tailwind configuration
 ├── docker-compose.yml            # Docker Compose orchestration
 ├── .dockerignore                 # Docker ignore patterns
 └── README.md                     # This file
